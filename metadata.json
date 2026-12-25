@@ -1,0 +1,6 @@
+{
+  "name": "WSB Hamburg Mescid TV",
+  "description": "Hamburg WSB Mescid için 7/24 kesintisiz, 4 dilli (TR, AR, DE, EN), kumanda uyumlu Android TV ve Mescit Bilgi Ekranı",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
