@@ -34,8 +34,8 @@ jobs:
 
           mapfile -t ZIPS < <(
             find "$GITHUB_WORKSPACE" -type f \
-            -iname 'wsb-hamburg-mescid-tv*.zip' \
-            -not -path '*/.git/*'
+              -iname 'wsb-hamburg-mescid-tv*.zip' \
+              -not -path '*/.git/*'
           )
 
           if [ "${#ZIPS[@]}" -ne 1 ]; then
@@ -67,13 +67,13 @@ jobs:
             -name 'mescid-release.keystore' -print -quit)
 
           if [ -z "$KEYSTORE" ]; then
-            echo "::error::Eski mescid-release.keystore bulunamadı."
+            echo "::error::Eski imzalama anahtarı bulunamadı."
             exit 1
           fi
 
           echo "ANDROID_KEYSTORE_FILE=$KEYSTORE" >> "$GITHUB_ENV"
 
-      - name: APK derle ve eski anahtarla imzala
+      - name: APK derle
         shell: bash
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -96,22 +96,36 @@ jobs:
           gradle --no-daemon assembleRelease \
             -PappVersionCode=${{ github.run_number }}
 
-          APK="$ANDROID_PROJECT_DIR/app/build/outputs/apk/release/app-release.apk"
+      - name: APK dosyasını bul ve hazırla
+        shell: bash
+        run: |
+          set -e
 
-          if [ ! -f "$APK" ]; then
+          echo "Oluşturulan APK dosyaları:"
+          find "$ANDROID_PROJECT_DIR" -type f -name "*.apk" -print
+
+          APK_PATH=$(find "$ANDROID_PROJECT_DIR/app/build/outputs/apk" \
+            -type f -name "*.apk" \
+            ! -name "*-androidTest*" \
+            ! -name "*-unsigned.apk" | head -n 1)
+
+          if [ -z "$APK_PATH" ]; then
             echo "::error::İmzalı APK bulunamadı."
-            find app/build/outputs/apk -type f
             exit 1
           fi
+
+          echo "Bulunan APK: $APK_PATH"
 
           BUILD_TOOLS=$(find "$ANDROID_HOME/build-tools" \
             -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
 
-          "$BUILD_TOOLS/apksigner" verify --verbose "$APK"
+          "$BUILD_TOOLS/apksigner" verify --verbose "$APK_PATH"
+          "$BUILD_TOOLS/apksigner" verify --print-certs "$APK_PATH"
 
-          "$BUILD_TOOLS/apksigner" verify --print-certs "$APK"
+          cp "$APK_PATH" "$GITHUB_WORKSPACE/mescid-tv.apk"
 
-          cp "$APK" "$GITHUB_WORKSPACE/mescid-tv.apk"
+          echo "APK hazır:"
+          ls -lh "$GITHUB_WORKSPACE/mescid-tv.apk"
 
       - name: APK indirilebilir yap
         uses: actions/upload-artifact@v4
