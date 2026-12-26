@@ -1,0 +1,138 @@
+name: WSB Mescid TV APK Üret
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Kodu al
+        uses: actions/checkout@v4
+
+      - name: Java 17 kur
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Gradle kur
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.4'
+
+      - name: Proje ZIP dosyasını bul ve aç
+        shell: bash
+        run: |
+          set -e
+
+          mapfile -t ZIPS < <(
+            find "$GITHUB_WORKSPACE" -type f \
+            -iname 'wsb-hamburg-mescid-tv*.zip' \
+            -not -path '*/.git/*'
+          )
+
+          if [ "${#ZIPS[@]}" -ne 1 ]; then
+            echo "::error::Tam olarak bir proje ZIP dosyası bulunmalı."
+            exit 1
+          fi
+
+          SOURCE_DIR="$RUNNER_TEMP/wsb-source"
+          mkdir -p "$SOURCE_DIR"
+          unzip -oq "${ZIPS[0]}" -d "$SOURCE_DIR"
+
+          PROJECT_DIR=$(find "$SOURCE_DIR" -type f \
+            -path '*/android-tv-project/settings.gradle.kts' \
+            -print -quit | sed 's#/settings.gradle.kts$##')
+
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "::error::Android proje klasörü bulunamadı."
+            exit 1
+          fi
+
+          echo "ANDROID_PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+      - name: Eski imzalama anahtarını bul
+        shell: bash
+        run: |
+          set -e
+
+          KEYSTORE=$(find "$ANDROID_PROJECT_DIR" -type f \
+            -name 'mescid-release.keystore' -print -quit)
+
+          if [ -z "$KEYSTORE" ]; then
+            echo "::error::Eski mescid-release.keystore bulunamadı."
+            exit 1
+          fi
+
+          echo "ANDROID_KEYSTORE_FILE=$KEYSTORE" >> "$GITHUB_ENV"
+
+      - name: APK derle ve eski anahtarla imzala
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -e
+
+          if [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || \
+             [ -z "$ANDROID_KEY_ALIAS" ] || \
+             [ -z "$ANDROID_KEY_PASSWORD" ]; then
+            echo "::error::İmzalama GitHub Secrets bilgileri eksik."
+            exit 1
+          fi
+
+          export ANDROID_KEYSTORE_FILE
+
+          cd "$ANDROID_PROJECT_DIR"
+
+          gradle --no-daemon assembleRelease \
+            -PappVersionCode=${{ github.run_number }}
+
+          APK="$ANDROID_PROJECT_DIR/app/build/outputs/apk/release/app-release.apk"
+
+          if [ ! -f "$APK" ]; then
+            echo "::error::İmzalı APK bulunamadı."
+            find app/build/outputs/apk -type f
+            exit 1
+          fi
+
+          BUILD_TOOLS=$(find "$ANDROID_HOME/build-tools" \
+            -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+
+          "$BUILD_TOOLS/apksigner" verify --verbose "$APK"
+
+          "$BUILD_TOOLS/apksigner" verify --print-certs "$APK"
+
+          cp "$APK" "$GITHUB_WORKSPACE/mescid-tv.apk"
+
+      - name: APK indirilebilir yap
+        uses: actions/upload-artifact@v4
+        with:
+          name: WSB-Mescid-TV-APK
+          path: mescid-tv.apk
+          if-no-files-found: error
+
+      - name: Son sürüm etiketini güncelle
+        shell: bash
+        run: |
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git tag -f latest
+          git push -f origin latest
+
+      - name: GitHub Releases bölümüne yükle
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: WSB Mescid TV - Son Sürüm
+          body: Otomatik oluşturulmuş ve imzası doğrulanmış APK.
+          files: mescid-tv.apk
+          make_latest: true
